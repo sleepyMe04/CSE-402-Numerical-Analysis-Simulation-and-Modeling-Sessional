@@ -1,0 +1,50 @@
+# Demonstration commands
+# Run from inside the project folder (where main.py lives).
+# On Windows, replace "python3" with "python" or "py".
+
+# --- 1. Setup check ---
+python3 --version
+python3 main.py --help
+python3 main.py --list-examples
+
+# --- 2. Default run: base vs improved on the paper's worked example ---
+python3 main.py
+
+# --- 3. Base method only, with full iteration trace ---
+python3 main.py --mode base --example quadratic --tol 1e-5 --trace
+
+# --- 4. Improved method only (Newton-Raphson refinement) ---
+python3 main.py --mode improved --example cosine --stop residual --trace
+
+# --- 5. Base vs improved under the same stopping rule ---
+python3 main.py --mode both --example cosine --stop residual
+
+# --- 6. All methods: classical bisection/false-position + base + improved ---
+python3 main.py --mode all --example quadratic --tol 1e-5 --stop residual
+
+# --- 7. This project's extensions: adaptive blending and safeguarded Newton ---
+python3 main.py --mode extended --example cosine --stop residual --trace
+
+# --- 8. Custom function input (no derivative needed for base) ---
+python3 main.py --mode base --function 'x**3-2' --a 0 --b 2 --tol 1e-10
+
+# --- 9. Custom function + derivative (needed for improved/both/all) ---
+python3 main.py --mode improved --function 'x-cos(x)' --derivative '1+sin(x)' --a 0 --b 1 --tol 1e-7 --stop residual
+
+# --- 10. Custom function, both methods, with trace ---
+python3 main.py --mode both --function 'x**3+log(x)' --derivative '3*x**2+1/x' --a 0.1 --b 2 --stop residual --trace
+
+# --- 11. Save machine-readable results (results.json + iterations.csv) ---
+python3 main.py --mode both --example cosine --stop residual --trace --output-dir outputs/cosine
+
+# --- 12. Full benchmark across all 13 built-in examples ---
+python3 main.py --benchmark --mode both --stop residual --output-dir outputs/benchmark
+
+# --- 13. Run the automated test suite ---
+python3 -m unittest discover -s tests -v
+
+# --- 14. Controlled stress-test harness (Objective 4) ---
+python3 stress_test.py --tol 1e-8 --output-dir outputs/stress
+
+# --- 15. Generate proposal-proof charts (requires matplotlib) ---
+python3 plot_results.py --output-dir examples/plots

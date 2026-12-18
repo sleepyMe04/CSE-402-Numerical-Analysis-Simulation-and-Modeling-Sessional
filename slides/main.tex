@@ -1,0 +1,409 @@
+\documentclass[aspectratio=169]{beamer}
+
+% ---------- Theme ----------
+\usetheme{metropolis}
+\usepackage{appendixnumberbeamer}
+
+% ---------- Packages ----------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,shapes.geometric}
+\usepackage{graphicx}
+
+\graphicspath{{../examples/plots/}}
+
+% ---------- Metadata ----------
+\title{Numerical Root Finding}
+\subtitle{Base Algorithm, Newton Hybrid Improvement, and Adaptive Blending Extensions}
+\date{\today}
+\author{Numeric Project 3}
+\institute{Root-Finding Algorithms: Reproduction and Extension}
+
+\begin{document}
+
+\maketitle
+
+\begin{frame}{Outline}
+  \tableofcontents
+\end{frame}
+
+% =====================================================================
+\section{Problem Statement}
+% =====================================================================
+
+\begin{frame}{The Root-Finding Problem}
+  \begin{block}{Given}
+    A continuous function $f:[a,b]\to\mathbb{R}$ with $f(a)\cdot f(b) < 0$
+    (or an exact endpoint root).
+  \end{block}
+  \begin{block}{Find}
+    $r \in [a,b]$ such that $f(r) = 0$, to within tolerance
+    $\varepsilon$, i.e.\ stop when a chosen error measure is
+    $< \varepsilon$.
+  \end{block}
+  \vfill
+  \textbf{Running example:} $f(x) = x^2 - x - 2 = 0$ on $[1,4]$
+  \quad$\Rightarrow$\quad exact root $r = 2$.
+
+  \vfill
+  \textbf{Why not just bisect?} Bisection is guaranteed but
+  \emph{ignores the function's shape} — it converges linearly
+  ($\mathcal{O}(2^{-k})$) regardless of how informative $f$ is.
+\end{frame}
+
+\begin{frame}{Classical Baselines}
+  \begin{columns}[T]
+    \column{0.5\textwidth}
+    \textbf{Bisection}
+    \begin{equation*}
+      m = \frac{a+b}{2}
+    \end{equation*}
+    Keep the half-interval where the sign change persists.
+    \begin{itemize}
+      \item Robust, linear convergence
+      \item Wastes information in $f(a), f(b)$
+    \end{itemize}
+
+    \column{0.5\textwidth}
+    \textbf{False position (regula falsi)}
+    \begin{equation*}
+      s = a - f(a)\,\frac{b-a}{f(b)-f(a)}
+    \end{equation*}
+    Secant line through $(a,f(a))$, $(b,f(b))$.
+    \begin{itemize}
+      \item Fast on well-behaved (near-linear) $f$
+      \item \alert{Stagnates} when $f$ is strongly asymmetric near one
+            endpoint
+    \end{itemize}
+  \end{columns}
+  \vfill
+  \begin{alertblock}{The core issue}
+    Neither method dominates the other; each has an input class where
+    it performs poorly.
+  \end{alertblock}
+\end{frame}
+
+% =====================================================================
+\section{Base Algorithm (Sabharwal 2019)}
+% =====================================================================
+
+\begin{frame}{Base: Blend Bisection and False Position}
+  Compute \emph{both} candidates from the same current bracket
+  $[a,b]$:
+  \begin{align*}
+    m &= \frac{a+b}{2} & \text{(bisection)}\\
+    s &= a - f(a)\,\frac{b-a}{f(b)-f(a)} & \text{(false position)}
+  \end{align*}
+  \textbf{Selection rule} (smaller residual wins, ties favor $s$):
+  \begin{equation*}
+    r = \begin{cases} m & |f(m)| < |f(s)| \\ s & \text{otherwise} \end{cases}
+  \end{equation*}
+  \textbf{Bracket update} --- form sign-changing sub-brackets from
+  $m$ \emph{and} $s$ independently, then \alert{intersect} them:
+  \begin{equation*}
+    a_{\text{new}} = \max(a_m, a_s), \qquad
+    b_{\text{new}} = \min(b_m, b_s)
+  \end{equation*}
+  Using both candidates to tighten the bracket --- not just the
+  winner --- is what reproduces the paper's worked example.
+\end{frame}
+
+\begin{frame}{Base: Worked Example}
+  $f(x) = x^2-x-2$ on $[1,4]$, tolerance $10^{-5}$:
+  \begin{table}
+    \centering\small
+    \begin{tabular}{cccccl}
+      \toprule
+      Iter & $m$ & $s$ & Selected & Residual & New bracket \\
+      \midrule
+      1 & 2.5 & 1.5      & 1.5 & 1.25 & $[1.5,\,2.5]$ \\
+      2 & 2   & 1.91667  & 2   & 0    & $[2,\,2]$ (exact) \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \vspace{0.5em}
+  Converges to the exact root in \textbf{2 iterations}, versus
+  \textbf{19} for bisection and \textbf{15} for false position alone
+  on the same problem.
+\end{frame}
+
+% =====================================================================
+\section{Improved Algorithm (Sabharwal 2021)}
+% =====================================================================
+
+\begin{frame}{Improved: Add a Newton--Raphson Candidate}
+  After the complete base step (candidates $+$ intersection) produces
+  a tightened bracket $[L,U]$, attempt \emph{one} Newton step from the
+  tightened left endpoint:
+  \begin{equation*}
+    n = L - \frac{f(L)}{f'(L)}
+  \end{equation*}
+  \textbf{Acceptance condition} --- accept only if $n$ is interior
+  \emph{and} improves both endpoint residuals:
+  \begin{equation*}
+    L < n < U \quad\text{and}\quad
+    |f(n)| < \min\bigl(|f(L)|,\,|f(U)|\bigr)
+  \end{equation*}
+  If accepted, $r = n$ and $[L,U]$ tightens using the sign of $f(n)$;
+  otherwise the base result is kept unchanged (safe fallback).
+
+  \vfill
+  \textbf{Stopping rule} (Appendix B):
+  \begin{equation*}
+    \text{error} = |f(r)| + |r - r_{\text{prev}}| \;<\; \varepsilon
+  \end{equation*}
+\end{frame}
+
+\begin{frame}{Improved: First-Iteration Check}
+  Same worked example: base's first bracket is $[1.5,\,2.5]$.
+  \begin{equation*}
+    n = 1.5 - \frac{f(1.5)}{f'(1.5)} = 1.5 - \frac{-1.25}{2} = 2.125
+  \end{equation*}
+  So the improved method's first reported root is $2.125$, bracket
+  $[1.5,\,2.125]$ --- matching the regression test
+  \texttt{test\_improvement\_appendix\_first\_iteration}.
+
+  \vfill
+  \begin{alertblock}{Not universally faster}
+    On this exact problem the base method already hits the exact
+    root in 2 iterations, so improved needs 1 extra iteration here.
+    The Newton step pays off on functions where the derivative is
+    informative and cheap to evaluate.
+  \end{alertblock}
+\end{frame}
+
+% =====================================================================
+\section{Extensions: Adaptive Blending}
+% =====================================================================
+
+\begin{frame}{Extension A: Adaptive Blend (Objective 3)}
+  \textbf{Idea:} replace hard selection ($m$ \emph{or} $s$) with a
+  weighted convex combination of \emph{both}:
+  \begin{equation*}
+    x_{k+1} = w_k\, s_k + (1-w_k)\, m_k
+  \end{equation*}
+  \textbf{Inverse-residual weighting} --- trust the candidate with the
+  smaller residual more:
+  \begin{equation*}
+    w_i = \frac{1/r_i}{\sum_j 1/r_j}, \qquad r_i = |f(\text{candidate}_i)|
+    \quad\Longrightarrow\quad
+    w_k = \frac{|f(m_k)|}{|f(m_k)| + |f(s_k)|}
+  \end{equation*}
+  An exact zero residual on either candidate short-circuits the
+  blend (returned immediately, as in the base algorithm).
+\end{frame}
+
+\begin{frame}{Extension B: Safeguarded Blend (Objective 3)}
+  Fold in a Newton candidate $n_k$, computed from the \emph{original}
+  current left endpoint $a$ (all three candidates share one bracket,
+  computed in parallel rather than sequentially):
+  \begin{equation*}
+    x_{k+1} = w_b\, m_k + w_f\, s_k + w_n\, n_k
+  \end{equation*}
+  $n_k$ is included only when $f'(a)$ is finite/nonzero and
+  $n_k \in (a,b)$; otherwise $w_n = 0$ and it reduces to Extension A.
+
+  \vfill
+  \begin{alertblock}{Why still call \texttt{select\_and\_intersect}?}
+    Bracketing only the single blended point stagnated on strongly
+    asymmetric test functions (weight collapses onto a
+    near-zero-residual point with negligible progress). Reusing the
+    base algorithm's bracket intersection on all raw candidates first
+    guarantees bisection-rate contraction \emph{regardless} of how
+    skewed the weights get.
+  \end{alertblock}
+\end{frame}
+
+% =====================================================================
+\section{System Architecture}
+% =====================================================================
+
+\begin{frame}{System Architecture}
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+      node distance=8mm and 10mm,
+      block/.style={draw, rounded corners, align=center, minimum height=9mm, minimum width=26mm, font=\small},
+      io/.style={draw, rounded corners, align=center, minimum height=9mm, minimum width=26mm, font=\small, fill=black!5},
+      arr/.style={-Stealth, thick}
+    ]
+    \node[io] (cli) {\texttt{main.py}\\CLI};
+    \node[block, right=of cli] (solver) {\texttt{solver.py}\\orchestration};
+    \node[block, above right=6mm and 14mm of solver] (classical) {\texttt{classical.py}\\bisection / false-pos};
+    \node[block, right=14mm of classical] (base) {\texttt{base.py}\\blend + intersect};
+    \node[block, below right=6mm and 14mm of solver] (improved) {\texttt{improved.py}\\Newton hybrid};
+    \node[block, right=14mm of improved] (adaptive) {\texttt{adaptive.py}\\adaptive / safeguarded};
+    \node[io, right=32mm of solver] (expr) {\texttt{expressions.py}\\\texttt{problems.py}};
+    \node[above=1mm of expr, font=\tiny] {custom $f, f'$ via CLI flags};
+    \node[io, below=9mm of cli] (out) {\texttt{results.json}\\\texttt{iterations.csv}};
+
+    \draw[arr] (cli) -- (solver);
+    \draw[arr] (solver) -- (classical);
+    \draw[arr] (solver) -- (improved);
+    \draw[arr] (classical) -- (base);
+    \draw[arr] (improved) -- (adaptive);
+    \draw[arr] (solver) -- (out);
+
+    \node[block, below=16mm of out, minimum width=26mm] (stress) {\texttt{stress\_test.py}};
+    \node[io, right=10mm of stress] (grid) {parameterized\\test-function grid};
+    \node[block, right=10mm of grid] (plots) {\texttt{plot\_results.py}};
+    \node[io, right=10mm of plots] (png) {6 PNG charts};
+
+    \draw[arr] (out) -- (stress);
+    \draw[arr] (stress) -- (grid);
+    \draw[arr] (grid) -- (plots);
+    \draw[arr] (plots) -- (png);
+    \draw[arr] (out.east) -- ++(0,-3mm) -| (plots.north);
+  \end{tikzpicture}}
+\end{frame}
+
+\begin{frame}{Stopping Criteria}
+  \begin{table}
+    \centering\small
+    \begin{tabular}{ll}
+      \toprule
+      Rule & Measured error \\
+      \midrule
+      \texttt{residual} & $|f(r)|$ \\
+      \texttt{step-residual} & $|f(r)| + |r - r_{\text{prev}}|$ \\
+      \texttt{bracket-residual} & $|f(r)| + (b-a)$ \\
+      \texttt{paper} (default) & residual for classical/base; step-residual for improved \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  All rules use strict $\text{error} < \varepsilon$. An exact
+  floating-point zero $f(r)=0$ terminates immediately under any rule.
+\end{frame}
+
+% =====================================================================
+\section{Stress Testing}
+% =====================================================================
+
+\begin{frame}{Controlled Stress-Test Function Family}
+  To compare methods on more than a handful of hand-picked textbook
+  functions, generate a parameterized family with a
+  \emph{guaranteed} sign-changing bracket:
+  \begin{align*}
+    f(x; r, c) &= (x-r)\,e^{c(x-r)} \\
+    f'(x; r, c) &= e^{c(x-r)}\bigl(1 + c(x-r)\bigr)
+  \end{align*}
+  Because $e^{(\cdot)}>0$, $f$ keeps the sign of $(x-r)$ everywhere ---
+  unlike a bare even-degree polynomial $(x-r)^2$, which never
+  sign-changes.
+
+  \vfill
+  \textbf{Grid:} root position $r\in\{$left, center, right$\}$
+  $\times$ concavity sign of $c$ $\times$ curvature strength
+  $|c|\in\{$weak, strong$\}$ = \textbf{12 test cases}, run under
+  identical settings for every method.
+
+  \vfill
+  \textbf{Work metric:} $\text{Work} = N_f + \lambda N_{f'}$
+  ($\lambda$ models a derivative costing more/less than a function
+  evaluation; default $\lambda=1$).
+\end{frame}
+
+% =====================================================================
+\section{Results and Comparisons}
+% =====================================================================
+
+\begin{frame}{Benchmark: All Six Methods on One Problem}
+  $f(x)=x^2-x-2$ on $[1,4]$, tol $=10^{-5}$, common \texttt{residual} stopping rule:
+  \begin{table}
+    \centering\small
+    \begin{tabular}{lrrr}
+      \toprule
+      Method & Root & Iterations & $f$ calls ($f'$ calls) \\
+      \midrule
+      bisection       & 2.00000190735 & 19 & 21 (0) \\
+      false-position   & 1.99999838939 & 15 & 17 (0) \\
+      base             & 2             & 2  & 6 (0)  \\
+      improved         & 2.0000000000  & 3  & 11 (3) \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \begin{alertblock}{Caveat}
+    The improvement is not faster on \emph{every} input --- counts
+    depend on the problem, the stopping rule, and floating-point
+    rounding. These numbers do not assert universal superiority.
+  \end{alertblock}
+\end{frame}
+
+\begin{frame}{Mean Cost over the 13-Problem Benchmark}
+  \centering
+  \includegraphics[width=0.49\textwidth]{01_iterations_by_method.png}%
+  \hfill
+  \includegraphics[width=0.49\textwidth]{02_function_evals_by_method.png}
+\end{frame}
+
+\begin{frame}{Residual Decay: Convergence Rate Comparison}
+  \centering
+  \includegraphics[width=0.78\textwidth]{03_convergence_curve.png}
+\end{frame}
+
+\begin{frame}{Stress-Test Summary (12-Case Grid)}
+  \begin{table}
+    \centering\scriptsize
+    \begin{tabular}{lrrrr}
+      \toprule
+      Method & Success rate & Mean iter. & Mean $N_f$ ($N_{f'}$) & Mean work \\
+      \midrule
+      bisection       & 100.0\% & 19.0 & 21.0 (0.0) & 21.0 \\
+      false-position   & \alert{16.7\%} & 89.8 & 91.8 (0.0) & 91.8 \\
+      base             & 100.0\% & 6.3  & 14.7 (0.0) & 14.7 \\
+      improved         & 100.0\% & 4.3  & 13.5 (4.0) & 17.5 \\
+      adaptive         & 100.0\% & 4.8  & 15.2 (0.0) & 15.2 \\
+      safeguarded      & 100.0\% & 4.5  & 17.8 (4.5) & 22.3 \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \vfill
+  False position is the only method that fails to converge reliably
+  on strongly asymmetric cases within the iteration budget --- the
+  exact pathology the blended methods are designed to avoid.
+\end{frame}
+
+\begin{frame}{Stress Test: Success Rate and Work by Curvature}
+  \centering
+  \includegraphics[width=0.49\textwidth]{04_stress_success_rate.png}%
+  \hfill
+  \includegraphics[width=0.49\textwidth]{05_stress_work_by_curvature.png}
+\end{frame}
+
+\begin{frame}{Pass/Fail Heatmap over the Full Stress Grid}
+  \centering
+  \includegraphics[width=0.62\textwidth]{06_stress_grid_heatmap.png}
+\end{frame}
+
+% =====================================================================
+\section{Conclusions}
+% =====================================================================
+
+\begin{frame}{Takeaways}
+  \begin{itemize}
+    \item Blending bisection and false position (\textbf{base}) keeps
+          bisection's guarantee while exploiting false position's
+          speed --- both candidates tighten the bracket, not just the
+          winner.
+    \item A single, safeguarded \textbf{Newton} step (\textbf{improved})
+          further reduces iterations when the derivative is cheap and
+          informative, with a safe fallback when it is not.
+    \item Replacing hard selection with \textbf{inverse-residual
+          weighting} (\textbf{adaptive}/\textbf{safeguarded}) keeps the
+          same bisection-rate bracket contraction while smoothing the
+          choice between candidates.
+    \item On a controlled 12-case stress grid, \textbf{classical false
+          position is the only method that fails} to converge
+          reliably; every blended/hybrid variant reaches
+          \textbf{100\% success}.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[standout]
+  Thank you --- Questions?
+\end{frame}
+
+\end{document}

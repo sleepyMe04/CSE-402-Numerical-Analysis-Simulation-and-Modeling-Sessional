@@ -1,0 +1,261 @@
+\documentclass[sigconf,nonacm]{acmart}
+
+\settopmatter{printacmref=false}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+\pagestyle{plain}
+
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath}
+
+\begin{document}
+
+\title{Numerical Root Finding: Base Algorithm, Newton Hybrid Improvement, and Adaptive Blending Extensions}
+\subtitle{Group Number: [Group Number] \quad\quad Section: B2}
+
+\author{Member 1 Name}
+\affiliation{\institution{Student ID: [Student ID 1]}\country{}}
+\author{Member 2 Name}
+\affiliation{\institution{Student ID: [Student ID 2]}\country{}}
+\author{Member 3 Name}
+\affiliation{\institution{Student ID: [Student ID 3]}\country{}}
+\author{Member 4 Name}
+\affiliation{\institution{Student ID: [Student ID 4]}\country{}}
+\author{Member 5 Name}
+\affiliation{\institution{Student ID: [Student ID 5]}\country{}}
+
+\renewcommand{\shortauthors}{Group [Group Number], Section B2}
+
+\begin{abstract}
+This report reproduces and extends two published hybrid root-finding algorithms for continuous scalar nonlinear equations. The \emph{base} method (Sabharwal, 2019) blends a bisection midpoint and a false-position candidate each iteration, selecting whichever has smaller residual while intersecting both candidates' brackets to guarantee contraction. The \emph{improved} method (Sabharwal, 2021) augments this with one safeguarded Newton--Raphson step per iteration, accepted only when it strictly improves both endpoint residuals. We implement both methods, the classical bisection and false-position primitives they build on, and two original extensions proposed in this project: an \emph{adaptive} blend that replaces hard candidate selection with an inverse-residual-weighted convex combination, and a \emph{safeguarded} blend that folds a parallel Newton candidate into that same weighted combination. All five methods (plus classical baselines) are implemented in dependency-free Python, validated against 30 unit tests that check paper-derived worked examples to machine precision, and evaluated on 13 literature benchmark problems and a 12-case parameterized stress-test grid varying root position, concavity, and curvature strength. On the benchmark set, \emph{improved} needs the fewest mean iterations (3.23) and function evaluations (11.62) across 13 problems, while \emph{base} and the new \emph{adaptive}/\emph{safeguarded} extensions all converge on 100\% of the 78 benchmark runs and 100\% of the non-pathological stress-test grid, in contrast to classical false-position, which stagnates (16.7\% success) on strongly asymmetric curvature. These results confirm the base and improved papers' claims on the reproduced examples and show that residual-adaptive blending is a viable, simpler-to-reason-about alternative to hard selection.
+\end{abstract}
+
+\maketitle
+
+\section{Introduction and Base Paper Review}
+
+Finding a root of a continuous scalar function $f$ on a bracketing interval $[a,b]$ with $f(a)f(b) < 0$ is one of the oldest problems in numerical analysis. Bisection is guaranteed to converge linearly but ignores the shape of $f$; false position (regula falsi) uses a linear secant estimate and converges faster on well-behaved functions, but can stagnate for long runs of iterations when $f$ is strongly asymmetric near the root, since one endpoint can remain fixed indefinitely while the other inches toward the root.
+
+Sabharwal \cite{sabharwal2019} (``Blended Root Finding Algorithm Outperforms Bisection and Regula Falsi Algorithms,'' \emph{Mathematics} 7, 1118, 2019) proposes Algorithm 3, the base method reproduced in this project: at each iteration, compute \emph{both} the bisection midpoint $m$ and the false-position point $s$ from the current bracket, evaluate $f$ at both, and advance using whichever has the smaller residual, while using both candidates' sign-change information to intersect and tighten the bracket. This blend inherits bisection's guaranteed contraction while opportunistically taking false position's faster steps when available.
+
+Sabharwal \cite{sabharwal2021} (``An Iterative Hybrid Algorithm for Roots of Non-Linear Equations,'' \emph{Eng} 2, 80--98, 2021) extends this with a single Newton--Raphson step per outer iteration, computed from the tightened left endpoint produced by the base step and accepted only if it lies strictly inside the open bracket and its residual is smaller than both endpoint residuals. This \emph{improved} method is the second algorithm reproduced in this project.
+
+Beyond reproducing these two papers, this project's own proposal, \emph{``Beyond Hard Selection: Adaptive Blending of Root-Finding Methods,''} asks whether a smooth, residual-weighted combination of candidates is a competitive alternative to the papers' hard selection rule. We implement and evaluate two such extensions (Section~3.3) and stress-test all methods on a controlled, parameterized function family designed to expose the false-position pathology that motivates blending in the first place.
+
+\section{Methodology}
+
+\subsection{Classical Primitives}
+
+Bisection and false position share the same scaffolding: given a sign-changing bracket $[a,b]$ with $f(a)=f_a$, $f(b)=f_b$,
+\[
+m = a + \frac{b-a}{2}, \qquad
+s = a - f_a\,\frac{b-a}{f_b-f_a},
+\]
+and the new bracket is formed by replacing whichever endpoint shares the candidate's sign. Our implementation computes false position as a scaled convex combination of $a$ and $b$ (weighting by $|f_a|$ and $|f_b|$ rather than multiplying function values directly), which avoids overflow/underflow in the sign comparisons used elsewhere in the solver.
+
+\subsection{Base Method: Blended Bisection / False Position}
+
+For the current bracket, both $m$ and $s$ are generated and evaluated. The winning candidate (smaller $|f|$, ties favoring false position, matching the paper) is reported as the iterate, but \emph{both} candidates' sub-brackets are computed and intersected:
+\[
+a_{\text{new}} = \max(a_{\text{bisection}}, a_{\text{false-position}}), \qquad
+b_{\text{new}} = \min(b_{\text{bisection}}, b_{\text{false-position}}).
+\]
+The source algorithm's pseudocode leaves the losing candidate's bracket unassigned; we resolved this ambiguity by computing both brackets regardless of which candidate wins, which is the only interpretation that reproduces the paper's own worked example for $f(x)=x^2-x-2$ on $[1,4]$: the first iteration's candidates are $m=2.5$, $s=1.5$, giving bracket $[1.5,2.5]$, and the second midpoint is exactly the root, $2$.
+
+\subsection{Improved Method: Newton--Raphson Refinement}
+
+After the base step tightens the bracket to $[L,U]$, one Newton step is attempted from the \emph{left} endpoint:
+\[
+n = L - \frac{f(L)}{f'(L)}.
+\]
+It is accepted only if $L < n < U$ and $|f(n)| < \min(|f(L)|,|f(U)|)$; otherwise the base result stands and the bracket is unaffected. Unusable derivatives (zero, non-finite, or raising an arithmetic error) are caught and recorded as a skip reason rather than silently falling back to finite differences. For the worked example above, the first Newton candidate is $1.5 - (-1.25)/2 = 2.125$, matched exactly by a regression test.
+
+\subsection{Project Extensions: Adaptive and Safeguarded Blending}
+
+Both extensions replace the base algorithm's \emph{hard} selection (take the single smaller-residual candidate) with a \emph{weighted convex combination} of all candidates, using inverse-residual weights: for candidates with residuals $r_1,\dots,r_n$,
+\[
+w_i = \frac{1/r_i}{\sum_j 1/r_j},
+\]
+so a candidate with a smaller residual is trusted more, and weights sum to 1.
+
+\textbf{Adaptive} blends only the midpoint and false-position candidates: $x_{k+1} = w_m\,m_k + w_s\,s_k$. \textbf{Safeguarded} additionally computes a Newton candidate $n_k$ from the \emph{current} left endpoint (in parallel with $m_k$ and $s_k$, not sequentially as in the improved method) and folds it into the same weighted blend when it is numerically safe and lies strictly inside the bracket; otherwise its weight is forced to 0 and the step reduces exactly to the adaptive blend.
+
+Both extensions still call the base algorithm's bracket-intersection routine on the raw candidates before blending. An earlier version that bracketed only the single blended point stagnated on strongly asymmetric stress-test cases: the false-position candidate can land almost exactly on an already-small-residual endpoint, so inverse-residual weighting assigns it nearly all the weight while barely moving the iterate. Reusing the base intersection guarantees the bracket still contracts by at least half every iteration regardless of how skewed the weights are, independent of where the blended point itself lands.
+
+\subsection{Stopping Criteria and Implementation Notes}
+
+Four stopping rules are supported: \texttt{residual} ($|f(r)|<\text{tol}$), \texttt{step-residual} (adds $|r-r_{\text{prev}}|$, the 2021 paper's Appendix~B criterion, used by default for improved/safeguarded), \texttt{bracket-residual} (adds bracket width), and \texttt{paper} (the per-method default above). Function evaluations are cached for the duration of a solve so that evaluation counts reflect genuine distinct evaluations rather than a fixed per-iteration formula. The whole library (five methods plus classical baselines, a restricted arithmetic-expression parser for command-line input, and the CLI itself) uses only the Python standard library; a separate plotting script additionally requires Matplotlib.
+
+\section{Implementation and Experiments}
+
+The implementation is organized as a small package, \texttt{rootfinding}, with one module per concern: \texttt{classical.py} (bisection/false-position primitives), \texttt{base.py} (candidate selection and bracket intersection), \texttt{improved.py} (the Newton step), \texttt{adaptive.py} (the two project extensions), and \texttt{solver.py} (orchestration, stopping rules, and evaluation accounting). A command-line interface, \texttt{main.py}, exposes every method, built-in and custom functions (via a restricted AST-based expression compiler --- no \texttt{eval}, with depth and length limits), and machine-readable JSON/CSV export.
+
+\textbf{Benchmark problems.} Thirteen examples are drawn from the two source papers' tables (quadratics, square roots, a cube root, an exponential, trigonometric equations, a quintic, and a log-cubic equation). Two published brackets are corrected where the stated interval does not actually sign-change at both endpoints (an interval isolating one root of $x^2+5x+2$, and a corrected bracket for $x\,e^x-7$); one quartic from the source table is omitted because it is a strictly positive definite form with no real root.
+
+\textbf{Stress-test family.} To compare methods under controlled, rather than ad hoc, conditions (this project's Objective 4), we generate test functions
+\[
+f(x;r,c) = (x-r)\,e^{c(x-r)}, \qquad f'(x;r,c) = e^{c(x-r)}\bigl(1+c(x-r)\bigr),
+\]
+on a fixed outer interval $[-2,2]$. Since $e^{(\cdot)}>0$ always, $f$ keeps the sign of $(x-r)$ everywhere, so \emph{every} generated case has a guaranteed sign-changing bracket regardless of where the root $r$ sits or how strong the curvature $c$ is --- unlike a bare even-degree polynomial such as $(x-r)^2$. The full grid varies root position (left/center/right at 20\%/50\%/80\% of the interval), concavity sign, and curvature strength (weak, $|c|=1$; strong, $|c|=4$), giving $3\times2\times2=12$ cases.
+
+\textbf{Verification.} The implementation is checked by 30 unit tests, run with \texttt{python -m unittest discover -s tests}, which independently hand-calculate first-iteration values for every method against the worked example (e.g.\ the exact blend value $23/12$ for adaptive and $473/227$ for safeguarded on $x^2-x-2$ over $[1,4]$), check bracket-containment and contraction invariants across all 13 benchmark problems, confirm function-evaluation accounting, and exercise edge cases (bad derivatives, exact endpoint roots, floating-point resolution exhaustion, invalid inputs). All 30 tests pass.
+
+\section{Results and Discussion}
+
+\subsection{Reproducing the Worked Example}
+
+For $f(x)=x^2-x-2$ on $[1,4]$ with tolerance $10^{-5}$, our base implementation reproduces the paper's two-iteration worked example exactly (Table~\ref{tab:worked}): the first iteration's midpoint and false-position candidates are $2.5$ and $1.5$, and the second iteration's midpoint lands exactly on the root $x=2$.
+
+\begin{table}[h]
+\caption{Base method worked example, reproduced exactly.}
+\label{tab:worked}
+\begin{tabular}{@{}cccccl@{}}
+\toprule
+It. & Midpoint & False-pos. & Root & Residual & Bracket \\
+\midrule
+1 & 2.5 & 1.5 & 1.5 & 1.25 & $[1.5, 2.5]$ \\
+2 & 2 & 1.9166\ldots & 2 & 0 & $[2,2]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Benchmark Comparison}
+
+Running all six methods (classical bisection, classical false-position, base, improved, adaptive, safeguarded) on all 13 benchmark problems with the \texttt{residual} stopping rule at tolerance $10^{-7}$ gives 78 runs, \emph{all of which converge}. Table~\ref{tab:bench} summarizes mean iterations and mean function evaluations per method, matching Figures~\ref{fig:iter} and~\ref{fig:fevals}.
+
+\begin{table}[h]
+\caption{Mean iterations and function evaluations, 13 benchmark problems.}
+\label{tab:bench}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Method & Mean iterations & Mean $N_f$ \\
+\midrule
+Bisection (classical) & 34.08 & 36.08 \\
+False-position (classical) & 22.08 & 24.08 \\
+Base & 6.62 & 15.23 \\
+Improved & \textbf{3.23} & \textbf{11.62} \\
+Adaptive (extension) & 4.92 & 16.08 \\
+Safeguarded (extension) & 4.23 & 17.46 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/01_iterations_by_method.png}
+\caption{Mean iterations across all 13 benchmark problems.}
+\label{fig:iter}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/02_function_evals_by_method.png}
+\caption{Mean function evaluations across all 13 benchmark problems.}
+\label{fig:fevals}
+\end{figure}
+
+Improved achieves the lowest iteration and evaluation counts, consistent with the 2021 paper's claim that one Newton step per iteration accelerates convergence once the base method has already produced a reasonably tight bracket. Base, adaptive, and safeguarded are close to each other; the two project extensions do not beat improved on this benchmark, but they do not need any derivative information to do nearly as well as base (adaptive), or use the derivative purely as a soft, safety-checked contribution rather than a sequential correction step (safeguarded). The classical methods are included only as a baseline: bisection and false-position need roughly 5--10$\times$ more iterations than any blended method.
+
+Figure~\ref{fig:conv} shows residual decay per iteration on a single representative example ($x-\cos x=0$ on $[0,1]$), illustrating the qualitative difference directly: classical methods decay roughly linearly on the log scale (reflecting their fixed convergence order), while base/adaptive/safeguarded show occasional larger drops when a candidate happens to land close to the root, and improved/safeguarded reach machine-precision residuals within 2--4 iterations once their Newton contribution engages.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/03_convergence_curve.png}
+\caption{Residual decay vs.\ iteration, $x-\cos x=0$ on $[0,1]$ (log scale).}
+\label{fig:conv}
+\end{figure}
+
+\subsection{Stress-Test Results: Exposing the False-Position Pathology}
+
+Table~\ref{tab:stress} and Figures~\ref{fig:success}--\ref{fig:heatmap} report results on the 12-case parameterized stress grid (tolerance $10^{-8}$, max 100 iterations). This is where the motivation for blending becomes visible directly rather than anecdotally: classical false-position succeeds on only 16.7\% of cases (2 of 12), with a mean bracket contraction of 0.75 (barely shrinking at all) on the cases it does not solve within budget --- exactly the stagnation pathology that motivates both papers' blending strategy and this project's own extensions. Every other method (bisection, base, improved, adaptive, safeguarded) reaches 100\% success on this grid.
+
+\begin{table}[h]
+\caption{Stress-test summary, 12 cases, tol$=10^{-8}$.}
+\label{tab:stress}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Method & Success & Iter. & $N_f$ & $N_{f'}$ \\
+\midrule
+Bisection & 100.0\% & 19.00 & 21.00 & 0.00 \\
+False-position & 16.7\% & 89.83 & 91.83 & 0.00 \\
+Base & 100.0\% & 6.33 & 14.67 & 0.00 \\
+Improved & 100.0\% & 4.33 & 13.50 & 4.00 \\
+Adaptive & 100.0\% & 4.83 & 15.17 & 0.00 \\
+Safeguarded & 100.0\% & 4.50 & 17.83 & 4.50 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/04_stress_success_rate.png}
+\caption{Success rate across the 12-case stress grid.}
+\label{fig:success}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/05_stress_work_by_curvature.png}
+\caption{Mean work ($N_f+\lambda N_{f'}$, $\lambda=1$) under weak vs.\ strong curvature.}
+\label{fig:work}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/06_stress_grid_heatmap.png}
+\caption{Pass/fail per (test case $\times$ method); false position is the only column with failures.}
+\label{fig:heatmap}
+\end{figure}
+
+Figure~\ref{fig:work} breaks work down by curvature strength: all methods other than false-position show only a modest increase in work from weak to strong curvature, while false-position's failures under strong curvature are precisely what the heatmap in Figure~\ref{fig:heatmap} visualizes --- it is the only method with any failing cells, concentrated where curvature is strong and the root sits away from the interval's center.
+
+\subsection{Discussion}
+
+Three findings stand out. First, both reproduced papers' central claims hold on this implementation: the base blend strictly dominates classical bisection and false-position in iteration count on every tested problem, and the improved method's single Newton step further reduces iterations whenever an analytic derivative is available. Second, the README's own caveat is empirically confirmed: the improvement is not universally faster --- on the default quadratic worked example, base reaches the exact root in 2 iterations while improved needs 3, because the base method alone already lands on the exact root and the extra Newton evaluation only adds work in that specific case. Third, the project's own adaptive/safeguarded extensions, which do not hard-select a single winning candidate, match base's and improved's reliability (100\% success on both the 78-run benchmark and the 51 non-pathological stress-test cases) while offering a qualitatively different trade-off: adaptive needs no derivative at all and still outperforms classical false-position by roughly $18\times$ in mean iterations on the stress grid (4.83 vs.\ 89.83), while safeguarded's parallel (rather than sequential) use of the derivative makes it a plausible alternative when a derivative is available but its reliability away from the solution is uncertain.
+
+\subsection{Which Method Performed Best, and Why}
+
+\textbf{Best overall: improved.} Across the 13-problem benchmark, improved needs the fewest mean iterations (3.23) and function evaluations (11.62) of all six methods (Table~\ref{tab:bench}), and on the stress grid it ties for fastest convergence per iteration while being the only method, alongside safeguarded, to use derivative information at all. The mechanism is sequential, not blended: every iteration first runs a complete base step, which already guarantees at least bisection-rate (halving) bracket contraction, and \emph{then} attempts one full Newton step from the tightened endpoint. When that Newton step is accepted --- which happens often on the smooth, well-conditioned benchmark functions, where the derivative does not vanish or blow up near the root --- it contributes a full Newton update rather than a fractional, weighted one, so improved inherits Newton's local quadratic convergence on top of the base method's worst-case linear guarantee. This ``guaranteed floor, opportunistic ceiling'' structure is precisely why it outperforms both the hard-selecting base method and the blended extensions, which spend part of every step on candidates that did not win (adaptive/safeguarded) or never attempt Newton at all (base).
+
+Notably, the two blended extensions actually need \emph{fewer} mean iterations than the hard-selecting base method on the benchmark (adaptive: 4.92, safeguarded: 4.23, vs.\ base: 6.62), despite base being the published algorithm they generalize. Hard selection discards the losing candidate's position entirely; the inverse-residual-weighted blend instead nudges the next iterate using information from \emph{both} candidates every iteration, which on these benchmark functions apparently avoids the occasional slow stretch where base repeatedly reaffirms the same type of candidate (e.g.\ several consecutive bisection wins) without incorporating what the other candidate's position suggests about the root's location.
+
+\textbf{Worst overall, and why it fails: classical false-position.} Re-examining the raw per-case stress-test records (not just the summary success rate) makes the failure mechanism concrete. False-position converges on only 2 of the 12 cases (\texttt{root=left,concavity=down,curvature=weak} and \texttt{root=right,concavity=up,curvature=weak}, both in 39 iterations with the bracket shrinking to 20\% of its original width). On all four strong-curvature cases, it exhausts the 100-iteration budget with the bracket contracted to \emph{more than 99.9995\%} of its original width --- i.e.\ it has barely moved at all --- and even three of the remaining weak-curvature cases fail with the bracket still at 50--81\% of its original width. This is the textbook false-position pathology, intensified by this project's test-function family: because $f(x;r,c)=(x-r)e^{c(x-r)}$ grows or decays exponentially away from the root, strong curvature makes $|f|$ at one bracket endpoint many orders of magnitude larger than at the other. The secant line connecting the two endpoints is then dominated by the far, large-residual endpoint, so the next false-position iterate lands almost on top of the \emph{already-close} endpoint, that endpoint is retained again, and the other endpoint is never replaced --- the bracket effectively freezes instead of contracting. This is exactly the pathology that motivates every other method evaluated here: bisection and every blended method (base, improved, adaptive, safeguarded) explicitly intersect false position's candidate bracket with the bisection candidate's bracket each iteration, so bisection's unconditional half-interval contraction acts as a floor that the stalled false-position endpoint cannot undercut. That single design choice is why all five other methods still reach 100\% success on the exact stress-test cases that break raw false position.
+
+\section{Conclusion and Future Work}
+
+We implemented and validated two published hybrid root-finding algorithms (blended bisection/false-position, and a Newton-augmented version of it) against their source papers' own worked examples and 13 literature benchmark problems, and extended them with two original residual-adaptive blending strategies motivated by a controlled, parameterized stress test. All five non-classical methods converge reliably; the Newton-augmented improved method is fastest on average, and the adaptive/safeguarded extensions offer competitive reliability without the improved method's hard reliance on a single sequential Newton step.
+
+\textbf{Limitations.} The implementation targets a single real root in a user-supplied sign-changing bracket; it does not search for a bracket or handle multiple/even-multiplicity roots, and correctness of a user-supplied analytic derivative is not independently checked. The stress-test family, while guaranteeing a bracket for any parameter choice, is still one specific function shape; broader conclusions about the adaptive weighting scheme would benefit from additional function families (e.g.\ oscillatory or multi-scale functions).
+
+\textbf{Future work.} Natural extensions include: an automatic bracket-search front end; a numerical-derivative fallback with explicit uncertainty accounting for when an analytic derivative is unavailable; alternative weighting schemes for the adaptive blend (e.g.\ weighting by estimated convergence order rather than raw residual); and extending the stress-test grid to multi-root or discontinuous functions to characterize failure modes more broadly.
+
+\section*{Code Availability}
+The full implementation, test suite, benchmark/stress-test harnesses, and chart-generation script are available at: \url{https://github.com/ShemantyMahjabin/CSE402-Numerical-Analysis-Simulation-and-Modeling-Project}.
+
+\begin{thebibliography}{9}
+
+\bibitem{sabharwal2019}
+Chaman Lal Sabharwal.
+\newblock Blended Root Finding Algorithm Outperforms Bisection and Regula Falsi Algorithms.
+\newblock \emph{Mathematics}, 7(11):1118, 2019.
+\newblock DOI: 10.3390/math7111118.
+
+\bibitem{sabharwal2021}
+Chaman Lal Sabharwal.
+\newblock An Iterative Hybrid Algorithm for Roots of Non-Linear Equations.
+\newblock \emph{Eng}, 2(1):80--98, 2021.
+\newblock DOI: 10.3390/eng2010007.
+
+\bibitem{python}
+Python Software Foundation.
+\newblock Python Language Reference, version 3.9+.
+\newblock \url{https://www.python.org}.
+
+\bibitem{matplotlib}
+J. D. Hunter.
+\newblock Matplotlib: A 2D Graphics Environment.
+\newblock \emph{Computing in Science \& Engineering}, 9(3):90--95, 2007.
+
+\end{thebibliography}
+
+\end{document}

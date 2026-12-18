@@ -1,0 +1,8 @@
+\beamer@sectionintoc {1}{Problem Statement}{3}{0}{1}
+\beamer@sectionintoc {2}{Base Algorithm (Sabharwal 2019)}{6}{0}{2}
+\beamer@sectionintoc {3}{Improved Algorithm (Sabharwal 2021)}{9}{0}{3}
+\beamer@sectionintoc {4}{Extensions: Adaptive Blending}{12}{0}{4}
+\beamer@sectionintoc {5}{System Architecture}{15}{0}{5}
+\beamer@sectionintoc {6}{Stress Testing}{18}{0}{6}
+\beamer@sectionintoc {7}{Results and Comparisons}{20}{0}{7}
+\beamer@sectionintoc {8}{Conclusions}{27}{0}{8}
